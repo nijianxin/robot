@@ -40,7 +40,10 @@ jobs:
       - name: Name APK after repository
         env:
           APK_NAME: ${{ github.event.repository.name }}.apk
-        run: mv app/build/outputs/apk/debug/robot.apk "app/build/outputs/apk/debug/$APK_NAME"
+        run: |
+          if [ "$APK_NAME" != robot.apk ]; then
+            mv app/build/outputs/apk/debug/robot.apk "app/build/outputs/apk/debug/$APK_NAME"
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
