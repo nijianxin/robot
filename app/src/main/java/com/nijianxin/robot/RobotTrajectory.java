@@ -17,10 +17,12 @@ final class RobotTrajectory {
     static final class Waypoint {
         final double[] joints;
         final double[] position;
+        final double[][] rotation;
 
         Waypoint(double[] joints, double[] position) {
             this.joints = RobotKinematics.copy(joints);
             this.position = RobotKinematics.copy(position);
+            this.rotation = RobotKinematics.forward(joints).rotation;
         }
     }
 
@@ -97,6 +99,11 @@ final class RobotTrajectory {
 
     static double[] sampleJoints(List<Waypoint> points, Block block, double t) {
         return interpolate(points.get(block.start).joints, points.get(block.end).joints, t);
+    }
+
+    static double[][] sampleRotation(List<Waypoint> points, Block block, double t) {
+        return RobotKinematics.interpolateRotation(points.get(block.start).rotation,
+                points.get(block.end).rotation, t);
     }
 
     private static double[] arcPosition(double[] a, double[] b, double[] c, double t) {

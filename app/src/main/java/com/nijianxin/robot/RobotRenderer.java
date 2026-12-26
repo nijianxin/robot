@@ -78,13 +78,18 @@ final class RobotRenderer implements GLSurfaceView.Renderer {
 
         drawGround();
         drawShadow();
-        drawAxes(new float[] {0, 0.015f, 0}, 0, 0, 0);
+        drawAxes(new float[] {0, 0.015f, 0},
+                new double[][] {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}});
         drawRobot();
     }
 
-    synchronized void setJoint(int axis, double value) {
-        joints[axis] = Math.max(RobotKinematics.LIMITS[axis][0],
+    synchronized boolean setJoint(int axis, double value) {
+        double[] candidate = RobotKinematics.copy(joints);
+        candidate[axis] = Math.max(RobotKinematics.LIMITS[axis][0],
                 Math.min(RobotKinematics.LIMITS[axis][1], value));
+        if (!RobotKinematics.isSafe(candidate)) return false;
+        System.arraycopy(candidate, 0, joints, 0, joints.length);
+        return true;
     }
 
     synchronized double[] getJoints() {
@@ -93,26 +98,33 @@ final class RobotRenderer implements GLSurfaceView.Renderer {
 
     synchronized boolean jogCartesian(double[] delta) {
         double[] before = RobotKinematics.copy(joints);
-        double[] target = RobotKinematics.position(joints);
+        RobotKinematics.Pose current = RobotKinematics.forward(joints);
+        double[] target = current.position;
         for (int axis = 0; axis < 3; axis++) target[axis] += delta[axis];
-        boolean reached = RobotKinematics.moveTo(joints, target);
+        boolean reached = RobotKinematics.moveTo(joints, target, current.rotation);
         if (!reached) System.arraycopy(before, 0, joints, 0, joints.length);
         return reached;
     }
 
-    synchronized boolean moveTo(double[] target) {
+    synchronized boolean moveTo(double[] target, double[][] targetRotation) {
         double[] before = RobotKinematics.copy(joints);
-        boolean reached = RobotKinematics.moveTo(joints, target);
+        boolean reached = RobotKinematics.moveTo(joints, target, targetRotation);
         if (!reached) System.arraycopy(before, 0, joints, 0, joints.length);
         return reached;
     }
 
-    synchronized void setJoints(double[] values) {
-        System.arraycopy(values, 0, joints, 0, Math.min(values.length, joints.length));
+    synchronized boolean setJoints(double[] values) {
+        if (values.length != joints.length || !RobotKinematics.isSafe(values)) return false;
+        System.arraycopy(values, 0, joints, 0, joints.length);
+        return true;
     }
 
     synchronized double[] getTcp() {
         return RobotKinematics.position(joints);
+    }
+
+    synchronized RobotKinematics.Pose getPose() {
+        return RobotKinematics.forward(joints);
     }
 
     void orbit(float dx, float dy) {
@@ -126,66 +138,58 @@ final class RobotRenderer implements GLSurfaceView.Renderer {
 
     private void drawRobot() {
         double[] q = getJoints();
-        double yaw = Math.toRadians(q[0]);
-        double a1 = Math.toRadians(q[1]);
-        double a2 = a1 + Math.toRadians(q[2]);
-        double a3 = a2 + Math.toRadians(q[4]);
-        float[] base = {0, 0.34f, 0};
-        float[] p1 = point(yaw, 0.34, RobotKinematics.LINKS[0], a1);
-        float[] p2 = point(yaw, 0.34, RobotKinematics.LINKS[0],
-                RobotKinematics.LINKS[1], a1, a2);
-        float[] p3 = point(yaw, 0.34, RobotKinematics.LINKS[0],
-                RobotKinematics.LINKS[1], RobotKinematics.LINKS[2], a1, a2, a3);
-
+        RobotKinematics.Pose pose = RobotKinematics.forward(q);
         drawCylinder(new float[] {0, 0.14f, 0}, new float[] {0, 0.34f, 0}, 0.17f,
                 color(0.16f, 0.22f, 0.30f));
         drawCylinder(new float[] {0, 0.32f, 0}, new float[] {0, 0.365f, 0}, 0.184f,
                 color(0.75f, 0.80f, 0.84f));
-        drawCylinder(new float[] {0, 0.36f, 0}, new float[] {0, 0.48f, 0}, 0.105f,
-                color(0.12f, 0.18f, 0.25f));
-        drawSphere(new float[] {0, 0.43f, 0}, 0.055f, color(0.95f, 0.36f, 0.12f));
-        drawJoint(base, 0.102f, (float) q[0], color(0.80f, 0.84f, 0.86f));
+        float[] shoulder = point(pose.linkPoints[0]);
+        float[] elbow = point(pose.linkPoints[1]);
+        float[] wristRoll = point(pose.linkPoints[2]);
+        float[] wristPitch = point(pose.linkPoints[3]);
+        float[] flange = point(pose.linkPoints[4]);
+        float[] tcp = point(pose.linkPoints[5]);
 
-        drawLink(base, p1, 0.070f, color(0.90f, 0.92f, 0.93f));
-        drawJoint(p1, 0.084f, (float) q[1], color(0.96f, 0.40f, 0.14f));
-        drawLink(p1, p2, 0.056f, color(0.80f, 0.84f, 0.88f));
-        drawJoint(p2, 0.071f, (float) q[2], color(0.94f, 0.38f, 0.12f));
-        drawLink(p2, p3, 0.035f, color(0.70f, 0.76f, 0.81f));
-
-        drawCylinder(p2, offset(p2, p3, -0.045f), 0.052f, color(0.94f, 0.39f, 0.13f));
-        drawJoint(p3, 0.053f, (float) q[3], color(0.78f, 0.82f, 0.86f));
-        float[] tool = offset(p3, p2, (float) -RobotKinematics.TOOL_LENGTH);
-        drawCylinder(p3, tool, 0.026f, color(0.18f, 0.24f, 0.30f));
-        drawSphere(tool, 0.031f, color(0.98f, 0.44f, 0.13f));
-        double wristRoll = Math.toRadians(q[3] + q[5]);
-        drawGripper(tool, yaw, a3, wristRoll);
-        drawAxes(tool, yaw, a3, wristRoll);
+        drawJoint(point(pose.jointOrigins[0]), point(pose.jointAxes[0]), 0.105f,
+                color(0.80f, 0.84f, 0.86f));
+        drawJoint(shoulder, point(pose.jointAxes[1]), 0.079f,
+                color(0.96f, 0.40f, 0.14f));
+        drawLink(shoulder, elbow, 0.070f, color(0.90f, 0.92f, 0.93f));
+        drawJoint(elbow, point(pose.jointAxes[2]), 0.075f,
+                color(0.94f, 0.38f, 0.12f));
+        drawLink(elbow, wristRoll, 0.056f, color(0.80f, 0.84f, 0.88f));
+        drawJoint(wristRoll, point(pose.jointAxes[3]), 0.055f,
+                color(0.95f, 0.42f, 0.15f));
+        drawLink(wristRoll, wristPitch, 0.040f, color(0.75f, 0.81f, 0.86f));
+        drawJoint(wristPitch, point(pose.jointAxes[4]), 0.045f,
+                color(0.82f, 0.86f, 0.88f));
+        drawLink(wristPitch, flange, 0.032f, color(0.68f, 0.75f, 0.81f));
+        drawJoint(flange, point(pose.jointAxes[5]), 0.036f,
+                color(0.96f, 0.43f, 0.14f));
+        drawCylinder(flange, tcp, 0.024f, color(0.18f, 0.24f, 0.30f));
+        drawSphere(tcp, 0.027f, color(0.98f, 0.44f, 0.13f));
+        drawGripper(tcp, pose.rotation);
+        drawAxes(tcp, pose.rotation);
     }
 
-    private void drawJoint(float[] center, float radius, float rotation, float[] tint) {
+    private void drawJoint(float[] center, float[] axis, float radius, float[] tint) {
         drawSphere(center, radius, tint);
-        float[] top = {center[0], center[1] + radius * 0.78f, center[2]};
-        drawCylinder(center, top, radius * 0.38f, color(0.12f, 0.17f, 0.21f));
-        float[] axle = {
-                center[0] + (float) (Math.cos(rotation) * radius * 0.92),
-                center[1],
-                center[2] - (float) (Math.sin(rotation) * radius * 0.92)
-        };
-        drawSphere(axle, radius * 0.24f, color(0.94f, 0.45f, 0.17f));
+        float[] endA = offsetAlong(center, axis, -radius * 0.82f);
+        float[] endB = offsetAlong(center, axis, radius * 0.82f);
+        drawCylinder(endA, endB, radius * 0.39f, color(0.12f, 0.17f, 0.21f));
+        drawSphere(endB, radius * 0.25f, color(0.94f, 0.45f, 0.17f));
     }
 
-    private void drawGripper(float[] at, double yaw, double pitch, double roll) {
-        float[] forward = toolForward(yaw, pitch);
-        float[] up = toolUp(yaw, pitch);
-        float[] side = toolSide(yaw);
-        double cos = Math.cos(roll), sin = Math.sin(roll);
-        float[] rolledSide = combine(side, cos, up, sin);
+    private void drawGripper(float[] at, double[][] rotation) {
+        float[] forward = matrixColumn(rotation, 0);
+        float[] up = matrixColumn(rotation, 1);
+        float[] side = matrixColumn(rotation, 2);
         drawCylinder(at, offsetAlong(at, forward, 0.055f), 0.026f,
                 color(0.83f, 0.86f, 0.88f));
         for (int sideDirection : new int[] {-1, 1}) {
-            float[] offset = {rolledSide[0] * sideDirection * 0.035f,
-                    rolledSide[1] * sideDirection * 0.035f,
-                    rolledSide[2] * sideDirection * 0.035f};
+            float[] offset = {side[0] * sideDirection * 0.035f,
+                    side[1] * sideDirection * 0.035f,
+                    side[2] * sideDirection * 0.035f};
             float[] fingerBase = {
                     at[0] + offset[0] + forward[0] * 0.035f,
                     at[1] + offset[1] + forward[1] * 0.035f,
@@ -202,17 +206,10 @@ final class RobotRenderer implements GLSurfaceView.Renderer {
         }
     }
 
-    private void drawAxes(float[] origin, double yaw, double pitch, double roll) {
+    private void drawAxes(float[] origin, double[][] rotation) {
         float length = 0.16f;
-        double cosRoll = Math.cos(roll), sinRoll = Math.sin(roll);
-        float[] xAxis = toolForward(yaw, pitch);
-        float[] yAxis = toolUp(yaw, pitch);
-        float[] zAxis = toolSide(yaw);
-        float[] rolledY = combine(yAxis, cosRoll, zAxis, sinRoll);
-        float[] rolledZ = combine(yAxis, -sinRoll, zAxis, cosRoll);
-        float[][] dirs = {
-                xAxis, rolledY, rolledZ
-        };
+        float[][] dirs = {matrixColumn(rotation, 0), matrixColumn(rotation, 1),
+                matrixColumn(rotation, 2)};
         float[][] colors = {color(0.96f, 0.22f, 0.20f), color(0.18f, 0.90f, 0.46f),
                 color(0.20f, 0.56f, 1.0f)};
         for (int i = 0; i < dirs.length; i++) {
@@ -229,24 +226,13 @@ final class RobotRenderer implements GLSurfaceView.Renderer {
         drawMesh(grid, identity(), color(0.12f, 0.18f, 0.24f), GLES20.GL_LINES);
     }
 
-    private static float[] toolForward(double yaw, double pitch) {
-        return new float[] {(float) (Math.cos(yaw) * Math.cos(pitch)),
-                (float) Math.sin(pitch), (float) (-Math.sin(yaw) * Math.cos(pitch))};
+    private static float[] matrixColumn(double[][] matrix, int column) {
+        return new float[] {(float) matrix[0][column], (float) matrix[1][column],
+                (float) matrix[2][column]};
     }
 
-    private static float[] toolUp(double yaw, double pitch) {
-        return new float[] {(float) (-Math.cos(yaw) * Math.sin(pitch)),
-                (float) Math.cos(pitch), (float) (Math.sin(yaw) * Math.sin(pitch))};
-    }
-
-    private static float[] toolSide(double yaw) {
-        return new float[] {(float) Math.sin(yaw), 0, (float) Math.cos(yaw)};
-    }
-
-    private static float[] combine(float[] a, double aScale, float[] b, double bScale) {
-        return new float[] {(float) (a[0] * aScale + b[0] * bScale),
-                (float) (a[1] * aScale + b[1] * bScale),
-                (float) (a[2] * aScale + b[2] * bScale)};
+    private static float[] point(double[] point) {
+        return new float[] {(float) point[0], (float) point[1], (float) point[2]};
     }
 
     private static float[] offsetAlong(float[] origin, float[] direction, float distance) {
@@ -405,30 +391,6 @@ final class RobotRenderer implements GLSurfaceView.Renderer {
                 .order(ByteOrder.nativeOrder()).asFloatBuffer();
         buffer.put(data).position(0);
         return new Mesh(buffer, data.length / 6);
-    }
-
-    private static float[] point(double yaw, double baseY, double l1, double a1) {
-        return point(yaw, baseY, l1, 0, 0, a1, a1, a1);
-    }
-
-    private static float[] point(double yaw, double baseY, double l1, double l2,
-                                 double a1, double a2) {
-        return point(yaw, baseY, l1, l2, 0, a1, a2, a2);
-    }
-
-    private static float[] point(double yaw, double baseY, double l1, double l2, double l3,
-                                 double a1, double a2, double a3) {
-        double reach = l1 * Math.cos(a1) + l2 * Math.cos(a2) + l3 * Math.cos(a3);
-        double height = baseY + l1 * Math.sin(a1) + l2 * Math.sin(a2) + l3 * Math.sin(a3);
-        return new float[] {(float) (reach * Math.cos(yaw)), (float) height,
-                (float) (-reach * Math.sin(yaw))};
-    }
-
-    private static float[] offset(float[] from, float[] toward, float amount) {
-        float dx = toward[0] - from[0], dy = toward[1] - from[1], dz = toward[2] - from[2];
-        float length = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
-        return new float[] {from[0] + dx / length * amount, from[1] + dy / length * amount,
-                from[2] + dz / length * amount};
     }
 
     private static float[] identity() {

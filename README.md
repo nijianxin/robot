@@ -33,4 +33,9 @@ the workflow without removing the already-saved GitHub artifact.
   linear return from the last point to P1.
 
 This is a visualization and teaching demo, not a certified robot controller.
-The generated kinematic dimensions and joint limits are illustrative.
+The robot uses an explicit generic serial chain (J1 yaw, J2/J3 shoulder and
+elbow pitch, J4 forearm roll, J5 wrist pitch, J6 tool roll). Rendering,
+forward kinematics, and damped 6-DOF inverse kinematics share the same chain.
+Joint limits, ground clearance, base intersection, and approximate non-adjacent
+link collisions are checked before poses are applied. Link dimensions and
+collision envelopes are illustrative, not calibrated for any real robot.

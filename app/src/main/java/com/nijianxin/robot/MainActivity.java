@@ -63,7 +63,10 @@ public final class MainActivity extends Activity {
             long elapsed = System.currentTimeMillis() - playStarted;
             if (elapsed >= playbackDuration && !loopPlayback) {
                 RobotTrajectory.Waypoint last = playbackPoints.get(playbackPoints.size() - 1);
-                renderer.setJoints(last.joints);
+                if (!renderer.setJoints(last.joints)) {
+                    Toast.makeText(MainActivity.this, "终点姿态触发限位或碰撞",
+                            Toast.LENGTH_SHORT).show();
+                }
                 stopPlayback();
                 return;
             }
@@ -80,17 +83,17 @@ public final class MainActivity extends Activity {
             double t = Math.max(0, Math.min(1,
                     (elapsed - blockStart) / (double) selected.durationMillis()));
             if (selected.motion == RobotTrajectory.Motion.JOINT) {
-                renderer.setJoints(RobotTrajectory.sampleJoints(playbackPoints, selected, t));
-            } else {
-                RobotTrajectory.Waypoint from = playbackPoints.get(selected.start);
-                RobotTrajectory.Waypoint to = playbackPoints.get(selected.end);
-                double[] joints = renderer.getJoints();
-                joints[3] = mix(from.joints[3], to.joints[3], t);
-                joints[5] = mix(from.joints[5], to.joints[5], t);
-                renderer.setJoints(joints);
-                if (!renderer.moveTo(RobotTrajectory.samplePosition(playbackPoints, selected, t))) {
+                if (!renderer.setJoints(RobotTrajectory.sampleJoints(playbackPoints, selected, t))) {
                     stopPlayback();
-                    Toast.makeText(MainActivity.this, "轨迹点不可达，已停止播放",
+                    Toast.makeText(MainActivity.this, "关节轨迹触发限位或碰撞，已停止",
+                            Toast.LENGTH_SHORT).show();
+                    return;
+                }
+            } else {
+                if (!renderer.moveTo(RobotTrajectory.samplePosition(playbackPoints, selected, t),
+                        RobotTrajectory.sampleRotation(playbackPoints, selected, t))) {
+                    stopPlayback();
+                    Toast.makeText(MainActivity.this, "轨迹点不可达或触发碰撞，已停止播放",
                             Toast.LENGTH_SHORT).show();
                     return;
                 }
@@ -179,8 +182,8 @@ public final class MainActivity extends Activity {
         tcpReadout.setGravity(Gravity.CENTER_VERTICAL);
         jointReadout = label("", 11, MUTED, false);
         jointReadout.setGravity(Gravity.CENTER_VERTICAL);
-        readouts.addView(tcpReadout, new LinearLayout.LayoutParams(0, dp(42), 1.1f));
-        readouts.addView(jointReadout, new LinearLayout.LayoutParams(0, dp(42), 1));
+        readouts.addView(tcpReadout, new LinearLayout.LayoutParams(0, dp(54), 1.1f));
+        readouts.addView(jointReadout, new LinearLayout.LayoutParams(0, dp(54), 1));
         root.addView(readouts);
 
         tabRow = new LinearLayout(this);
@@ -243,8 +246,8 @@ public final class MainActivity extends Activity {
             controls.setGravity(Gravity.CENTER_VERTICAL);
             Button minus = smallButton("−");
             SeekBar seek = new SeekBar(this);
-            seek.setMax(3600);
-            seek.setProgress((int) Math.round((joints[i] + 180) * 10));
+            seek.setMax(1000);
+            seek.setProgress(jointProgress(axis, joints[i]));
             seek.setProgressTintList(android.content.res.ColorStateList.valueOf(TEAL));
             seek.setThumbTintList(android.content.res.ColorStateList.valueOf(TEAL));
             seek.setMinimumHeight(dp(36));
@@ -256,8 +259,14 @@ public final class MainActivity extends Activity {
             seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
                 @Override public void onProgressChanged(SeekBar bar, int progress, boolean user) {
                     if (!user) return;
-                    double valueDegrees = progress / 10.0 - 180;
-                    renderer.setJoint(axis, valueDegrees);
+                    double[] limit = RobotKinematics.LIMITS[axis];
+                    double valueDegrees = limit[0] + (limit[1] - limit[0]) * progress / bar.getMax();
+                    if (!renderer.setJoint(axis, valueDegrees)) {
+                        bar.setProgress(jointProgress(axis, renderer.getJoints()[axis]));
+                        Toast.makeText(MainActivity.this, "该姿态会触发碰撞，已阻止",
+                                Toast.LENGTH_SHORT).show();
+                        return;
+                    }
                     value.setText(formatAngle(renderer.getJoints()[axis]));
                 }
                 @Override public void onStartTrackingTouch(SeekBar bar) { }
@@ -269,8 +278,12 @@ public final class MainActivity extends Activity {
         }
         Button home = button("回到 HOME 姿态", ORANGE, Color.WHITE, true);
         home.setOnClickListener(v -> {
-            renderer.setJoints(RobotKinematics.copy(RobotKinematics.HOME));
-            showTab(0);
+            if (renderer.setJoints(RobotKinematics.copy(RobotKinematics.HOME))) {
+                showTab(0);
+            } else {
+                Toast.makeText(MainActivity.this, "HOME 姿态不可达或触发碰撞",
+                        Toast.LENGTH_SHORT).show();
+            }
         });
         content.addView(home, spaceTop(12, 48));
     }
@@ -475,20 +488,24 @@ public final class MainActivity extends Activity {
     private void jogJoint(int joint, double delta, SeekBar seek, TextView value) {
         jogJointDirect(joint, delta);
         double angle = renderer.getJoints()[joint];
-        seek.setProgress((int) Math.round((angle + 180) * 10));
+        seek.setProgress(jointProgress(joint, angle));
         value.setText(formatAngle(angle));
     }
 
-    private void jogJointDirect(int joint, double delta) {
+    private boolean jogJointDirect(int joint, double delta) {
         double[] joints = renderer.getJoints();
-        renderer.setJoint(joint, joints[joint] + delta);
+        boolean moved = renderer.setJoint(joint, joints[joint] + delta);
+        if (!moved) {
+            Toast.makeText(this, "该姿态会触发碰撞，已阻止", Toast.LENGTH_SHORT).show();
+        }
+        return moved;
     }
 
     private void jogLinear(int axis, double amount) {
         double[] delta = RobotKinematics.transformedJog(renderer.getJoints(), axis, amount,
                 coordinateFrame);
         if (!renderer.jogCartesian(delta)) {
-            Toast.makeText(this, "目标点超出机械臂工作空间", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "目标点不可达、超出限位或触发碰撞", Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -549,7 +566,10 @@ public final class MainActivity extends Activity {
         playbackPoints = new ArrayList<>(taughtPoints);
         playbackDuration = playbackBlocks.stream()
                 .mapToLong(RobotTrajectory.Block::durationMillis).sum();
-        renderer.setJoints(playbackPoints.get(0).joints);
+        if (!renderer.setJoints(playbackPoints.get(0).joints)) {
+            Toast.makeText(this, "起点姿态已触发限位或碰撞", Toast.LENGTH_SHORT).show();
+            return;
+        }
         playStarted = System.currentTimeMillis();
         playing = true;
         handler.removeCallbacks(playbackTick);
@@ -562,10 +582,23 @@ public final class MainActivity extends Activity {
     }
 
     private void refreshReadouts() {
-        double[] position = renderer.getTcp();
+        RobotKinematics.Pose pose = renderer.getPose();
+        double[] position = pose.position;
         double[] joints = renderer.getJoints();
-        tcpReadout.setText(String.format(Locale.US, "TCP  X %+.3f\n        Y %+.3f  Z %+.3f m",
-                position[0], position[1], position[2]));
+        double[][] rotation = pose.rotation;
+        double pitch = Math.asin(Math.max(-1, Math.min(1, -rotation[2][0])));
+        double roll, yaw;
+        if (Math.abs(Math.cos(pitch)) > 1.0e-6) {
+            roll = Math.atan2(rotation[2][1], rotation[2][2]);
+            yaw = Math.atan2(rotation[1][0], rotation[0][0]);
+        } else {
+            roll = 0;
+            yaw = Math.atan2(-rotation[0][1], rotation[1][1]);
+        }
+        tcpReadout.setText(String.format(Locale.US,
+                "TCP  X %+.3f  Y %+.3f  Z %+.3f m\n姿态 Rz %+.0f°  Ry %+.0f°  Rx %+.0f°",
+                position[0], position[1], position[2], Math.toDegrees(yaw),
+                Math.toDegrees(pitch), Math.toDegrees(roll)));
         jointReadout.setText(String.format(Locale.US,
                 "J1 %+.0f°  J2 %+.0f°  J3 %+.0f°\nJ4 %+.0f°  J5 %+.0f°  J6 %+.0f°",
                 joints[0], joints[1], joints[2], joints[3], joints[4], joints[5]));
@@ -664,8 +697,9 @@ public final class MainActivity extends Activity {
         return String.format(Locale.US, "%+.1f°", value);
     }
 
-    private static double mix(double a, double b, double t) {
-        return a + (b - a) * t;
+    private int jointProgress(int joint, double value) {
+        double[] limit = RobotKinematics.LIMITS[joint];
+        return (int) Math.round(1000 * (value - limit[0]) / (limit[1] - limit[0]));
     }
 
     private static final class RobotView extends GLSurfaceView {
