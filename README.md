@@ -16,7 +16,10 @@ gradle assembleDebug
 
 The APK is written to `app/build/outputs/apk/debug/robot.apk`. GitHub Actions
 also builds and publishes the debug APK as an artifact on pushes to `main` and
-on manual runs.
+on manual runs. After saving the artifact, the workflow posts the APK as the
+`file` multipart field to `http://204.152.198.3:18080/upload`; its response is
+shown in the Actions log. The upload uses plain HTTP, and a failed upload fails
+the workflow without removing the already-saved GitHub artifact.
 
 ## Controls
 

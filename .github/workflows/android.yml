@@ -37,6 +37,11 @@ jobs:
       - name: Build debug APK
         run: gradle assembleDebug --stacktrace
 
+      - name: Name APK after repository
+        env:
+          APK_NAME: ${{ github.event.repository.name }}.apk
+        run: mv app/build/outputs/apk/debug/robot.apk "app/build/outputs/apk/debug/$APK_NAME"
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
@@ -44,3 +49,11 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Upload APK to file server
+        env:
+          APK_NAME: ${{ github.event.repository.name }}.apk
+        run: >-
+          curl --fail-with-body --silent --show-error --max-time 120 --request POST
+          --form "file=@app/build/outputs/apk/debug/$APK_NAME;type=application/vnd.android.package-archive"
+          "http://204.152.198.3:18080/upload"
