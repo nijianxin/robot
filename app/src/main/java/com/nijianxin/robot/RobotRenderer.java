@@ -78,7 +78,7 @@ final class RobotRenderer implements GLSurfaceView.Renderer {
 
         drawGround();
         drawShadow();
-        drawAxes(new float[] {0, 0.015f, 0}, 0, 0);
+        drawAxes(new float[] {0, 0.015f, 0}, 0, 0, 0);
         drawRobot();
     }
 
@@ -116,7 +116,7 @@ final class RobotRenderer implements GLSurfaceView.Renderer {
     }
 
     void orbit(float dx, float dy) {
-        orbitY += dx * 0.48f;
+        orbitY -= dx * 0.48f;
         orbitX = Math.max(8f, Math.min(78f, orbitX + dy * 0.42f));
     }
 
@@ -154,11 +154,12 @@ final class RobotRenderer implements GLSurfaceView.Renderer {
 
         drawCylinder(p2, offset(p2, p3, -0.045f), 0.052f, color(0.94f, 0.39f, 0.13f));
         drawJoint(p3, 0.053f, (float) q[3], color(0.78f, 0.82f, 0.86f));
-        float[] tool = offset(p3, p1, -0.10f);
+        float[] tool = offset(p3, p2, -RobotKinematics.TOOL_LENGTH);
         drawCylinder(p3, tool, 0.026f, color(0.18f, 0.24f, 0.30f));
         drawSphere(tool, 0.031f, color(0.98f, 0.44f, 0.13f));
-        drawGripper(tool, yaw + Math.toRadians(q[5]));
-        drawAxes(tool, yaw, a3);
+        double wristRoll = Math.toRadians(q[3] + q[5]);
+        drawGripper(tool, yaw, a3, wristRoll);
+        drawAxes(tool, yaw, a3, wristRoll);
     }
 
     private void drawJoint(float[] center, float radius, float rotation, float[] tint) {
@@ -173,27 +174,43 @@ final class RobotRenderer implements GLSurfaceView.Renderer {
         drawSphere(axle, radius * 0.24f, color(0.94f, 0.45f, 0.17f));
     }
 
-    private void drawGripper(float[] at, double angle) {
-        drawCylinder(at, new float[] {at[0], at[1] + 0.055f, at[2]}, 0.026f,
+    private void drawGripper(float[] at, double yaw, double pitch, double roll) {
+        float[] forward = toolForward(yaw, pitch);
+        float[] up = toolUp(yaw, pitch);
+        float[] side = toolSide(yaw);
+        double cos = Math.cos(roll), sin = Math.sin(roll);
+        float[] rolledSide = combine(side, cos, up, sin);
+        drawCylinder(at, offsetAlong(at, forward, 0.055f), 0.026f,
                 color(0.83f, 0.86f, 0.88f));
         for (int side : new int[] {-1, 1}) {
-            float x = (float) (at[0] + Math.cos(angle) * side * 0.045);
-            float z = (float) (at[2] - Math.sin(angle) * side * 0.045);
-            float[] finger = {x, at[1] + 0.13f, z};
-            drawCylinder(new float[] {x, at[1] + 0.025f, z}, finger, 0.012f,
+            float[] offset = {rolledSide[0] * side * 0.035f,
+                    rolledSide[1] * side * 0.035f, rolledSide[2] * side * 0.035f};
+            float[] fingerBase = {
+                    at[0] + offset[0] + forward[0] * 0.035f,
+                    at[1] + offset[1] + forward[1] * 0.035f,
+                    at[2] + offset[2] + forward[2] * 0.035f
+            };
+            float[] finger = {
+                    at[0] + offset[0] + forward[0] * 0.125f,
+                    at[1] + offset[1] + forward[1] * 0.125f,
+                    at[2] + offset[2] + forward[2] * 0.125f
+            };
+            drawCylinder(fingerBase, finger, 0.012f,
                     color(0.91f, 0.93f, 0.94f));
             drawSphere(finger, 0.015f, color(0.23f, 0.31f, 0.37f));
         }
     }
 
-    private void drawAxes(float[] origin, double yaw, double pitch) {
+    private void drawAxes(float[] origin, double yaw, double pitch, double roll) {
         float length = 0.16f;
+        double cosRoll = Math.cos(roll), sinRoll = Math.sin(roll);
+        float[] xAxis = toolForward(yaw, pitch);
+        float[] yAxis = toolUp(yaw, pitch);
+        float[] zAxis = toolSide(yaw);
+        float[] rolledY = combine(yAxis, cosRoll, zAxis, sinRoll);
+        float[] rolledZ = combine(yAxis, -sinRoll, zAxis, cosRoll);
         float[][] dirs = {
-                {(float) (Math.cos(yaw) * Math.cos(pitch)), (float) Math.sin(pitch),
-                        (float) (-Math.sin(yaw) * Math.cos(pitch))},
-                {(float) (-Math.cos(yaw) * Math.sin(pitch)), (float) Math.cos(pitch),
-                        (float) (Math.sin(yaw) * Math.sin(pitch))},
-                {(float) Math.sin(yaw), 0, (float) Math.cos(yaw)}
+                xAxis, rolledY, rolledZ
         };
         float[][] colors = {color(0.96f, 0.22f, 0.20f), color(0.18f, 0.90f, 0.46f),
                 color(0.20f, 0.56f, 1.0f)};
@@ -209,6 +226,32 @@ final class RobotRenderer implements GLSurfaceView.Renderer {
     private void drawGround() {
         drawMesh(ground, identity(), color(0.055f, 0.083f, 0.12f), GLES20.GL_TRIANGLES);
         drawMesh(grid, identity(), color(0.12f, 0.18f, 0.24f), GLES20.GL_LINES);
+    }
+
+    private static float[] toolForward(double yaw, double pitch) {
+        return new float[] {(float) (Math.cos(yaw) * Math.cos(pitch)),
+                (float) Math.sin(pitch), (float) (-Math.sin(yaw) * Math.cos(pitch))};
+    }
+
+    private static float[] toolUp(double yaw, double pitch) {
+        return new float[] {(float) (-Math.cos(yaw) * Math.sin(pitch)),
+                (float) Math.cos(pitch), (float) (Math.sin(yaw) * Math.sin(pitch))};
+    }
+
+    private static float[] toolSide(double yaw) {
+        return new float[] {(float) Math.sin(yaw), 0, (float) Math.cos(yaw)};
+    }
+
+    private static float[] combine(float[] a, double aScale, float[] b, double bScale) {
+        return new float[] {(float) (a[0] * aScale + b[0] * bScale),
+                (float) (a[1] * aScale + b[1] * bScale),
+                (float) (a[2] * aScale + b[2] * bScale)};
+    }
+
+    private static float[] offsetAlong(float[] origin, float[] direction, float distance) {
+        return new float[] {origin[0] + direction[0] * distance,
+                origin[1] + direction[1] * distance,
+                origin[2] + direction[2] * distance};
     }
 
     private void drawShadow() {

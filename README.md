@@ -27,8 +27,10 @@ the workflow without removing the already-saved GitHub artifact.
 - Joint mode directly jogs J1–J6.
 - Cartesian mode jogs the TCP in world, base, or tool axes; position moves use
   iterative inverse kinematics.
-- Teach mode records poses and plays linear, three-point arc, or smooth
-  free-form paths.
+- Teach mode stores numbered P1, P2, ... poses, can duplicate points, and
+  chooses PTP, linear, three-point circular, or smooth motion for each segment.
+  Circular arcs explicitly show their via point. Playback can loop, with a
+  linear return from the last point to P1.
 
 This is a visualization and teaching demo, not a certified robot controller.
 The generated kinematic dimensions and joint limits are illustrative.

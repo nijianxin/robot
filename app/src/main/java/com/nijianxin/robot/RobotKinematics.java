@@ -5,6 +5,7 @@ import java.util.Arrays;
 final class RobotKinematics {
     static final double BASE_HEIGHT = 0.34;
     static final double[] LINKS = {0.36, 0.32, 0.14};
+    static final double TOOL_LENGTH = 0.10;
     static final double[][] LIMITS = {
             {-170, 170}, {-115, 115}, {-150, 150},
             {-180, 180}, {-120, 120}, {-360, 360}
@@ -19,9 +20,9 @@ final class RobotKinematics {
         double a2 = a1 + Math.toRadians(joints[2]);
         double a3 = a2 + Math.toRadians(joints[4]);
         double reach = LINKS[0] * Math.cos(a1) + LINKS[1] * Math.cos(a2)
-                + LINKS[2] * Math.cos(a3);
+                + (LINKS[2] + TOOL_LENGTH) * Math.cos(a3);
         double height = BASE_HEIGHT + LINKS[0] * Math.sin(a1)
-                + LINKS[1] * Math.sin(a2) + LINKS[2] * Math.sin(a3);
+                + LINKS[1] * Math.sin(a2) + (LINKS[2] + TOOL_LENGTH) * Math.sin(a3);
         return new double[] {reach * Math.cos(base), height, -reach * Math.sin(base)};
     }
 

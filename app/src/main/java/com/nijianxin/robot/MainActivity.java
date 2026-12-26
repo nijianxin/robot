@@ -14,6 +14,7 @@ import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -36,7 +37,8 @@ public final class MainActivity extends Activity {
     private static final int ORANGE = Color.rgb(249, 125, 62);
 
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private final List<Pose> taughtPoints = new ArrayList<>();
+    private final List<RobotTrajectory.Waypoint> taughtPoints = new ArrayList<>();
+    private final List<RobotTrajectory.Motion> segmentMotions = new ArrayList<>();
     private RobotView robotView;
     private RobotRenderer renderer;
     private LinearLayout content;
@@ -44,40 +46,54 @@ public final class MainActivity extends Activity {
     private TextView tcpReadout;
     private TextView jointReadout;
     private TextView pointCount;
-    private TextView pathList;
     private Button[] tabButtons;
     private int coordinateFrame;
     private double linearStep = 0.01;
     private int angularStep = 5;
     private boolean playing;
     private long playStarted;
-    private List<Pose> playbackPoints;
-    private int pathType;
+    private List<RobotTrajectory.Waypoint> playbackPoints;
+    private List<RobotTrajectory.Block> playbackBlocks;
+    private long playbackDuration;
+    private boolean loopPlayback;
     private final Runnable playbackTick = new Runnable() {
         @Override public void run() {
-            if (!playing || playbackPoints == null || playbackPoints.size() < 2) return;
+            if (!playing || playbackPoints == null || playbackBlocks == null
+                    || playbackBlocks.isEmpty()) return;
             long elapsed = System.currentTimeMillis() - playStarted;
-            double segmentTime = 900.0;
-            double progress = Math.min((playbackPoints.size() - 1) - 1.0e-6, elapsed / segmentTime);
-            int segment = (int) progress;
-            double t = progress - segment;
-            double[] target = pathPosition(playbackPoints, segment, t, pathType);
-            Pose from = playbackPoints.get(segment), to = playbackPoints.get(segment + 1);
-            double[] q = renderer.getJoints();
-            q[3] = mix(from.joints[3], to.joints[3], t);
-            q[5] = mix(from.joints[5], to.joints[5], t);
-            renderer.setJoints(q);
-            boolean reached = renderer.moveTo(target);
-            if (!reached && t > 0.95) {
+            if (elapsed >= playbackDuration && !loopPlayback) {
+                RobotTrajectory.Waypoint last = playbackPoints.get(playbackPoints.size() - 1);
+                renderer.setJoints(last.joints);
                 stopPlayback();
-                Toast.makeText(MainActivity.this, "轨迹超出工作空间，已停止", Toast.LENGTH_SHORT).show();
                 return;
             }
-            if (elapsed >= (playbackPoints.size() - 1) * segmentTime) {
-                renderer.setJoints(playbackPoints.get(playbackPoints.size() - 1).joints);
-                renderer.moveTo(playbackPoints.get(playbackPoints.size() - 1).position);
-                stopPlayback();
-                return;
+            if (loopPlayback) elapsed %= playbackDuration;
+            long blockStart = 0;
+            RobotTrajectory.Block selected = playbackBlocks.get(playbackBlocks.size() - 1);
+            for (RobotTrajectory.Block block : playbackBlocks) {
+                if (elapsed < blockStart + block.durationMillis()) {
+                    selected = block;
+                    break;
+                }
+                blockStart += block.durationMillis();
+            }
+            double t = Math.max(0, Math.min(1,
+                    (elapsed - blockStart) / (double) selected.durationMillis()));
+            if (selected.motion == RobotTrajectory.Motion.JOINT) {
+                renderer.setJoints(RobotTrajectory.sampleJoints(playbackPoints, selected, t));
+            } else {
+                RobotTrajectory.Waypoint from = playbackPoints.get(selected.start);
+                RobotTrajectory.Waypoint to = playbackPoints.get(selected.end);
+                double[] joints = renderer.getJoints();
+                joints[3] = mix(from.joints[3], to.joints[3], t);
+                joints[5] = mix(from.joints[5], to.joints[5], t);
+                renderer.setJoints(joints);
+                if (!renderer.moveTo(RobotTrajectory.samplePosition(playbackPoints, selected, t))) {
+                    stopPlayback();
+                    Toast.makeText(MainActivity.this, "轨迹点不可达，已停止播放",
+                            Toast.LENGTH_SHORT).show();
+                    return;
+                }
             }
             handler.postDelayed(this, 16);
         }
@@ -209,7 +225,7 @@ public final class MainActivity extends Activity {
     private void buildJointPanel() {
         sectionTitle("关节运动", "拖动滑杆或点按 ± 调整角度");
         String[] names = {"J1  基座回转", "J2  肩部俯仰", "J3  肘部俯仰",
-                "J4  腕部回转", "J5  腕部俯仰", "J6  法兰旋转"};
+                "J4  腕部左右摆", "J5  腕部俯仰", "J6  法兰旋转"};
         double[] joints = renderer.getJoints();
         for (int i = 0; i < 6; i++) {
             final int axis = i;
@@ -307,8 +323,8 @@ public final class MainActivity extends Activity {
             content.addView(row, spaceTop(7));
         }
 
-        sectionTitle("姿态微调", "绕腕部 Rx / Ry / Rz 旋转");
-        String[] rotations = {"Rx", "Ry", "Rz"};
+        sectionTitle("姿态微调", "绕腕部左右摆 / 俯仰 / 法兰旋转");
+        String[] rotations = {"腕部左右摆 J4", "腕部俯仰 J5", "法兰旋转 J6"};
         int[] joints = {3, 4, 5};
         for (int i = 0; i < 3; i++) {
             final int joint = joints[i];
@@ -327,7 +343,7 @@ public final class MainActivity extends Activity {
         title.setGravity(Gravity.CENTER_VERTICAL);
         title.addView(label("示教点", 14, TEXT, true),
                 new LinearLayout.LayoutParams(0, dp(34), 1));
-        pointCount = label(taughtPoints.size() + " 个", 11, TEAL, true);
+        pointCount = label(taughtPoints.size() + " 个  ·  最多 50 点", 11, TEAL, true);
         title.addView(pointCount);
         content.addView(title);
 
@@ -342,21 +358,19 @@ public final class MainActivity extends Activity {
         actions.addView(clear, clearParams);
         content.addView(actions, spaceTop(7));
 
-        Spinner spinner = new Spinner(this);
-        String[] modes = {"直线插补", "圆弧（三点）", "自由曲线"};
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_dropdown_item, modes);
-        spinner.setAdapter(adapter);
-        spinner.setSelection(pathType);
-        spinner.setBackground(background(CARD_ALT, 10, CARD_ALT));
-        content.addView(spinner, spaceTop(9, 44));
-        spinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(android.widget.AdapterView<?> parent,
-                                                 View view, int position, long id) {
-                pathType = position;
-            }
-            @Override public void onNothingSelected(android.widget.AdapterView<?> parent) { }
-        });
+        CheckBox loop = new CheckBox(this);
+        loop.setText("自动循环播放");
+        loop.setTextColor(TEXT);
+        loop.setTextSize(12);
+        loop.setButtonTintList(android.content.res.ColorStateList.valueOf(TEAL));
+        loop.setChecked(loopPlayback);
+        loop.setOnCheckedChangeListener((button, checked) -> loopPlayback = checked);
+        content.addView(loop, spaceTop(5, 42));
+
+        for (int index = 0; index < taughtPoints.size(); index++) {
+            addWaypointCard(index);
+            if (index < taughtPoints.size() - 1) addSegmentEditor(index);
+        }
 
         LinearLayout playRow = new LinearLayout(this);
         Button play = button("▶  开始运行", ORANGE, Color.WHITE, true);
@@ -368,12 +382,94 @@ public final class MainActivity extends Activity {
         stopParams.leftMargin = dp(8);
         playRow.addView(stop, stopParams);
         content.addView(playRow, spaceTop(8));
+    }
 
-        pathList = label("", 11, MUTED, false);
-        pathList.setPadding(dp(12), dp(9), dp(12), dp(9));
-        pathList.setBackground(background(CARD, 12, CARD));
-        content.addView(pathList, spaceTop(9));
-        updatePointList();
+    private void addWaypointCard(int index) {
+        RobotTrajectory.Waypoint waypoint = taughtPoints.get(index);
+        LinearLayout card = cardColumn();
+        LinearLayout heading = new LinearLayout(this);
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        heading.addView(label(String.format(Locale.US, "P%d", index + 1), 14, TEAL, true),
+                new LinearLayout.LayoutParams(dp(42), dp(28)));
+        Button copy = button("复制为新点", CARD_ALT, TEXT, true);
+        heading.addView(copy, new LinearLayout.LayoutParams(-2, dp(30)));
+        copy.setOnClickListener(v -> copyTeachPoint(index));
+        card.addView(heading);
+        TextView coordinates = label(String.format(Locale.US,
+                "TCP  X %+.3f  Y %+.3f  Z %+.3f m",
+                waypoint.position[0], waypoint.position[1], waypoint.position[2]), 11, TEXT, false);
+        card.addView(coordinates);
+        TextView axes = label(String.format(Locale.US,
+                "J1 %+.1f°  J2 %+.1f°  J3 %+.1f°  J4 %+.1f°  J5 %+.1f°  J6 %+.1f°",
+                waypoint.joints[0], waypoint.joints[1], waypoint.joints[2],
+                waypoint.joints[3], waypoint.joints[4], waypoint.joints[5]), 9, MUTED, false);
+        axes.setPadding(0, dp(3), 0, dp(4));
+        card.addView(axes);
+        content.addView(card, spaceTop(7));
+    }
+
+    private void addSegmentEditor(int index) {
+        LinearLayout segment = new LinearLayout(this);
+        segment.setOrientation(LinearLayout.VERTICAL);
+        segment.setPadding(dp(10), dp(7), dp(10), dp(7));
+        segment.setBackground(background(CARD_ALT, 10, CARD_ALT));
+
+        TextView description = label(segmentDescription(index), 11, TEXT, true);
+        segment.addView(description);
+        Spinner motionSpinner = new Spinner(this);
+        String[] names = new String[RobotTrajectory.Motion.values().length];
+        for (int i = 0; i < names.length; i++) {
+            names[i] = RobotTrajectory.Motion.values()[i].label;
+        }
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item, names);
+        motionSpinner.setAdapter(adapter);
+        motionSpinner.setBackground(background(CARD, 9, CARD));
+        RobotTrajectory.Motion current = segmentMotions.get(index);
+        motionSpinner.setSelection(current.ordinal());
+        boolean viaPoint = index > 0
+                && segmentMotions.get(index - 1) == RobotTrajectory.Motion.ARC;
+        motionSpinner.setEnabled(!viaPoint);
+        if (viaPoint) description.setText(String.format(Locale.US, "P%d  ·  上一圆弧经由点 → P%d",
+                index + 1, index + 2));
+        motionSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            private boolean initialized;
+
+            @Override public void onItemSelected(android.widget.AdapterView<?> parent,
+                                                 View view, int position, long id) {
+                if (!initialized) {
+                    initialized = true;
+                    return;
+                }
+                RobotTrajectory.Motion selected = RobotTrajectory.Motion.values()[position];
+                if (selected == RobotTrajectory.Motion.ARC && index + 2 >= taughtPoints.size()) {
+                    Toast.makeText(MainActivity.this, "圆弧需要起点、经由点和终点三个点",
+                            Toast.LENGTH_SHORT).show();
+                    motionSpinner.setSelection(segmentMotions.get(index).ordinal());
+                    return;
+                }
+                segmentMotions.set(index, selected);
+                if (selected == RobotTrajectory.Motion.ARC && index + 1 < segmentMotions.size()) {
+                    segmentMotions.set(index + 1, RobotTrajectory.Motion.LINEAR);
+                }
+                showTab(2);
+            }
+
+            @Override public void onNothingSelected(android.widget.AdapterView<?> parent) { }
+        });
+        LinearLayout.LayoutParams spinnerParams = new LinearLayout.LayoutParams(-1, dp(42));
+        spinnerParams.topMargin = dp(3);
+        segment.addView(motionSpinner, spinnerParams);
+        content.addView(segment, spaceTop(4));
+    }
+
+    private String segmentDescription(int index) {
+        RobotTrajectory.Motion motion = segmentMotions.get(index);
+        if (motion == RobotTrajectory.Motion.ARC && index + 2 < taughtPoints.size()) {
+            return String.format(Locale.US, "P%d → P%d  ·  圆弧经由 P%d",
+                    index + 1, index + 3, index + 2);
+        }
+        return String.format(Locale.US, "P%d → P%d", index + 1, index + 2);
     }
 
     private void jogJoint(int joint, double delta, SeekBar seek, TextView value) {
@@ -401,15 +497,37 @@ public final class MainActivity extends Activity {
             Toast.makeText(this, "最多可记录 50 个示教点", Toast.LENGTH_SHORT).show();
             return;
         }
-        taughtPoints.add(new Pose(renderer.getJoints(), renderer.getTcp()));
-        updatePointList();
+        stopPlayback();
+        taughtPoints.add(new RobotTrajectory.Waypoint(renderer.getJoints(), renderer.getTcp()));
+        ensureSegmentMotions();
+        showTab(2);
         Toast.makeText(this, "已记录 P" + taughtPoints.size(), Toast.LENGTH_SHORT).show();
+    }
+
+    private void copyTeachPoint(int index) {
+        if (taughtPoints.size() >= 50) {
+            Toast.makeText(this, "最多可记录 50 个示教点", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        stopPlayback();
+        RobotTrajectory.Waypoint source = taughtPoints.get(index);
+        taughtPoints.add(new RobotTrajectory.Waypoint(source.joints, source.position));
+        ensureSegmentMotions();
+        showTab(2);
+        Toast.makeText(this, "已复制为 P" + taughtPoints.size(), Toast.LENGTH_SHORT).show();
+    }
+
+    private void ensureSegmentMotions() {
+        while (segmentMotions.size() < Math.max(0, taughtPoints.size() - 1)) {
+            segmentMotions.add(RobotTrajectory.Motion.LINEAR);
+        }
     }
 
     private void clearTeachPoints() {
         stopPlayback();
         taughtPoints.clear();
-        updatePointList();
+        segmentMotions.clear();
+        showTab(2);
     }
 
     private void startPlayback() {
@@ -417,11 +535,20 @@ public final class MainActivity extends Activity {
             Toast.makeText(this, "请先记录至少两个示教点", Toast.LENGTH_SHORT).show();
             return;
         }
-        if (pathType == 1 && taughtPoints.size() < 3) {
-            Toast.makeText(this, "圆弧轨迹需要至少三个示教点", Toast.LENGTH_SHORT).show();
+        try {
+            playbackBlocks = RobotTrajectory.build(taughtPoints, segmentMotions);
+            if (loopPlayback) {
+                playbackBlocks = new ArrayList<>(playbackBlocks);
+                playbackBlocks.add(new RobotTrajectory.Block(taughtPoints.size() - 1, -1,
+                        0, RobotTrajectory.Motion.LINEAR));
+            }
+        } catch (IllegalArgumentException error) {
+            Toast.makeText(this, error.getMessage(), Toast.LENGTH_LONG).show();
             return;
         }
         playbackPoints = new ArrayList<>(taughtPoints);
+        playbackDuration = playbackBlocks.stream()
+                .mapToLong(RobotTrajectory.Block::durationMillis).sum();
         renderer.setJoints(playbackPoints.get(0).joints);
         playStarted = System.currentTimeMillis();
         playing = true;
@@ -432,23 +559,6 @@ public final class MainActivity extends Activity {
     private void stopPlayback() {
         playing = false;
         handler.removeCallbacks(playbackTick);
-    }
-
-    private void updatePointList() {
-        if (pointCount != null) pointCount.setText(taughtPoints.size() + " 个");
-        if (pathList == null) return;
-        if (taughtPoints.isEmpty()) {
-            pathList.setText("暂无示教点\n调整机器人姿态后，点击“记录当前点”");
-            return;
-        }
-        StringBuilder text = new StringBuilder();
-        for (int i = 0; i < taughtPoints.size(); i++) {
-            double[] p = taughtPoints.get(i).position;
-            text.append(String.format(Locale.US, "P%-2d  X %+.3f  Y %+.3f  Z %+.3f m",
-                    i + 1, p[0], p[1], p[2]));
-            if (i < taughtPoints.size() - 1) text.append('\n');
-        }
-        pathList.setText(text);
     }
 
     private void refreshReadouts() {
@@ -554,102 +664,8 @@ public final class MainActivity extends Activity {
         return String.format(Locale.US, "%+.1f°", value);
     }
 
-    private static double[] pathPosition(List<Pose> points, int segment, double t, int type) {
-        double[] a = points.get(segment).position;
-        double[] b = points.get(segment + 1).position;
-        double[] result = new double[3];
-        if (type == 1 && points.size() >= 3 && segment < 2) {
-            double arcT = (segment + t) / 2.0;
-            double[] arc = circularArc(points.get(0).position, points.get(1).position,
-                    points.get(2).position, arcT);
-            if (arc != null) return arc;
-            double[] start = points.get(0).position;
-            double[] control = points.get(1).position;
-            double[] end = points.get(2).position;
-            double u = 1 - arcT;
-            for (int axis = 0; axis < 3; axis++) {
-                result[axis] = u * u * start[axis] + 2 * u * arcT * control[axis]
-                        + arcT * arcT * end[axis];
-            }
-            return result;
-        }
-        for (int axis = 0; axis < 3; axis++) {
-            if (type == 2) {
-                double[] p0 = points.get(Math.max(0, segment - 1)).position;
-                double[] p3 = points.get(Math.min(points.size() - 1, segment + 2)).position;
-                double t2 = t * t, t3 = t2 * t;
-                result[axis] = 0.5 * ((2 * a[axis]) + (-p0[axis] + b[axis]) * t
-                        + (2 * p0[axis] - 5 * a[axis] + 4 * b[axis] - p3[axis]) * t2
-                        + (-p0[axis] + 3 * a[axis] - 3 * b[axis] + p3[axis]) * t3);
-            } else {
-                result[axis] = mix(a[axis], b[axis], t);
-            }
-        }
-        return result;
-    }
-
-    private static double[] circularArc(double[] a, double[] b, double[] c, double t) {
-        double[] u = subtract(b, a), v = subtract(c, a);
-        double[] normal = cross(u, v);
-        double normalLengthSquared = dot(normal, normal);
-        if (normalLengthSquared < 1.0e-12) return null;
-        double uLengthSquared = dot(u, u), vLengthSquared = dot(v, v);
-        double[] centerOffset = add(
-                scale(cross(v, normal), uLengthSquared),
-                scale(cross(normal, u), vLengthSquared));
-        double[] center = add(a, scale(centerOffset, 1.0 / (2 * normalLengthSquared)));
-        double[] radial = subtract(a, center);
-        double radius = Math.sqrt(dot(radial, radial));
-        if (radius < 1.0e-8) return null;
-        double[] unitU = scale(radial, 1 / radius);
-        double[] unitNormal = scale(normal, 1 / Math.sqrt(normalLengthSquared));
-        double[] unitV = cross(unitNormal, unitU);
-        double[] middle = subtract(b, center), end = subtract(c, center);
-        double middleAngle = positiveAngle(Math.atan2(dot(middle, unitV), dot(middle, unitU)));
-        double endAngle = positiveAngle(Math.atan2(dot(end, unitV), dot(end, unitU)));
-        double sweep = middleAngle <= endAngle ? endAngle : endAngle - Math.PI * 2;
-        double angle = sweep * t;
-        return add(center, scale(add(scale(unitU, Math.cos(angle)),
-                scale(unitV, Math.sin(angle))), radius));
-    }
-
-    private static double positiveAngle(double angle) {
-        return angle < 0 ? angle + Math.PI * 2 : angle;
-    }
-
-    private static double[] subtract(double[] a, double[] b) {
-        return new double[] {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
-    }
-
-    private static double[] add(double[] a, double[] b) {
-        return new double[] {a[0] + b[0], a[1] + b[1], a[2] + b[2]};
-    }
-
-    private static double[] scale(double[] vector, double amount) {
-        return new double[] {vector[0] * amount, vector[1] * amount, vector[2] * amount};
-    }
-
-    private static double dot(double[] a, double[] b) {
-        return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    }
-
-    private static double[] cross(double[] a, double[] b) {
-        return new double[] {a[1] * b[2] - a[2] * b[1],
-                a[2] * b[0] - a[0] * b[2],
-                a[0] * b[1] - a[1] * b[0]};
-    }
-
     private static double mix(double a, double b, double t) {
         return a + (b - a) * t;
-    }
-
-    private static final class Pose {
-        final double[] joints;
-        final double[] position;
-        Pose(double[] joints, double[] position) {
-            this.joints = RobotKinematics.copy(joints);
-            this.position = RobotKinematics.copy(position);
-        }
     }
 
     private static final class RobotView extends GLSurfaceView {
