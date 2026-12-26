@@ -154,7 +154,7 @@ final class RobotRenderer implements GLSurfaceView.Renderer {
 
         drawCylinder(p2, offset(p2, p3, -0.045f), 0.052f, color(0.94f, 0.39f, 0.13f));
         drawJoint(p3, 0.053f, (float) q[3], color(0.78f, 0.82f, 0.86f));
-        float[] tool = offset(p3, p2, -RobotKinematics.TOOL_LENGTH);
+        float[] tool = offset(p3, p2, (float) -RobotKinematics.TOOL_LENGTH);
         drawCylinder(p3, tool, 0.026f, color(0.18f, 0.24f, 0.30f));
         drawSphere(tool, 0.031f, color(0.98f, 0.44f, 0.13f));
         double wristRoll = Math.toRadians(q[3] + q[5]);
@@ -182,9 +182,10 @@ final class RobotRenderer implements GLSurfaceView.Renderer {
         float[] rolledSide = combine(side, cos, up, sin);
         drawCylinder(at, offsetAlong(at, forward, 0.055f), 0.026f,
                 color(0.83f, 0.86f, 0.88f));
-        for (int side : new int[] {-1, 1}) {
-            float[] offset = {rolledSide[0] * side * 0.035f,
-                    rolledSide[1] * side * 0.035f, rolledSide[2] * side * 0.035f};
+        for (int sideDirection : new int[] {-1, 1}) {
+            float[] offset = {rolledSide[0] * sideDirection * 0.035f,
+                    rolledSide[1] * sideDirection * 0.035f,
+                    rolledSide[2] * sideDirection * 0.035f};
             float[] fingerBase = {
                     at[0] + offset[0] + forward[0] * 0.035f,
                     at[1] + offset[1] + forward[1] * 0.035f,
